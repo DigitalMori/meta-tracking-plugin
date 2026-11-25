@@ -1,0 +1,116 @@
+                // Meta Tracking plugin: Meta Pixel and the browser ids used by the Conversions API.
+                // Nothing runs, loads or is stored before the visitor grants marketing consent (window.ZenConsent).
+                (function zenshopMetaTracking() {
+                    const API = '/api/v1/plugins/meta_tracking';
+                    const SHARED_KEY = 'zenshop_meta_tracking_shared';
+                    const SIGNED_IN = {{ (user is not none) | tojson }};
+                    const PRODUCT = {% if product %}{{ {'id': product.id | string, 'name': product.name, 'price': product.price} | tojson }}{% else %}null{% endif %};
+                    const CONTENT_TYPE = 'product_group';  // the Meta Catalog plugin uses the product id as item_group_id
+
+                    if (!window.ZenConsent) return;  // no consent manager: never track
+
+                    function storage(kind) { try { return window[kind]; } catch (e) { return null; } }
+                    function cookie(name) { return (document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]+)')) || [])[1] || null; }
+                    function currency() { return (window.ZenMoney && ZenMoney.base) || 'EUR'; }
+
+                    // Consent withdrawn since the ids were shared: forget them on the server.
+                    const consent = ZenConsent.get();
+                    if (consent && !consent.marketing && SIGNED_IN && storage('localStorage') && localStorage.getItem(SHARED_KEY)) {
+                        fetch(API + '/visitor', { method: 'DELETE', credentials: 'same-origin' })
+                            .then(() => localStorage.removeItem(SHARED_KEY)).catch(() => {});
+                    }
+
+                    function readCart() {
+                        try { return JSON.parse(localStorage.getItem('zenshop_cart')) || []; } catch (e) { return []; }
+                    }
+
+                    function cartQuantities(cart) {
+                        const totals = {};
+                        cart.forEach((item) => {
+                            const id = String(item.id);
+                            if (!totals[id]) totals[id] = { quantity: 0, price: Number(item.price) || 0 };
+                            totals[id].quantity += Number(item.quantity) || 0;
+                        });
+                        return totals;
+                    }
+
+                    function loadPixel(pixelId) {
+                        /* Meta Pixel base code */
+                        !function (f, b, e, v, n, t, s) {
+                            if (f.fbq) return; n = f.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); };
+                            if (!f._fbq) f._fbq = n; n.push = n; n.loaded = !0; n.version = '2.0'; n.queue = [];
+                            t = b.createElement(e); t.async = !0; t.src = v; s = b.getElementsByTagName(e)[0]; s.parentNode.insertBefore(t, s);
+                        }(window, document, 'script', 'https://connect.facebook.net/en_US/fbevents.js');
+                        fbq('init', pixelId);
+                        fbq('track', 'PageView');
+
+                        if (PRODUCT) {
+                            fbq('track', 'ViewContent', {
+                                content_ids: [PRODUCT.id], content_type: CONTENT_TYPE, content_name: PRODUCT.name,
+                                value: Number(PRODUCT.price) || 0, currency: currency(),
+                            });
+                        }
+
+                        const isCheckout = window.location.pathname.startsWith('/checkout');
+                        const returningFromPayment = /[?&](paypal_return|stripe_return|session_id|PayerID)=/.test(window.location.search);
+                        if (isCheckout && !returningFromPayment) {
+                            const items = Object.entries(cartQuantities(readCart()));
+                            if (items.length) {
+                                fbq('track', 'InitiateCheckout', {
+                                    content_ids: items.map(([id]) => id), content_type: CONTENT_TYPE,
+                                    contents: items.map(([id, v]) => ({ id, quantity: v.quantity })),
+                                    num_items: items.reduce((sum, [, v]) => sum + v.quantity, 0),
+                                    value: Math.round(items.reduce((sum, [, v]) => sum + v.price * v.quantity, 0) * 100) / 100,
+                                    currency: currency(),
+                                });
+                            }
+                        }
+
+                        // AddToCart: the storefront only says "the cart changed", so compare quantities.
+                        let previous = cartQuantities(readCart());
+                        window.addEventListener('zenshop:cart-updated', () => {
+                            const current = cartQuantities(readCart());
+                            Object.entries(current).forEach(([id, v]) => {
+                                const added = v.quantity - ((previous[id] && previous[id].quantity) || 0);
+                                if (added > 0) {
+                                    fbq('track', 'AddToCart', {
+                                        content_ids: [id], content_type: CONTENT_TYPE, contents: [{ id, quantity: added }],
+                                        value: Math.round(v.price * added * 100) / 100, currency: currency(),
+                                    });
+                                }
+                            });
+                            previous = current;
+                        });
+                    }
+
+                    // Browser ids (_fbp from the pixel, _fbc from an ad click) let Meta match server-side purchases.
+                    function shareIdentifiers() {
+                        if (!SIGNED_IN) return;
+                        const fbp = cookie('_fbp');
+                        const fbc = cookie('_fbc');
+                        const fingerprint = [fbp, fbc].join('|');
+                        const session = storage('sessionStorage');
+                        if (session && session.getItem(SHARED_KEY) === fingerprint) return;
+                        fetch(API + '/visitor', {
+                            method: 'POST', credentials: 'same-origin',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ fbp, fbc }),
+                        }).then((r) => r.ok ? r.json() : null).then((data) => {
+                            if (!data || !data.stored) return;
+                            if (session) session.setItem(SHARED_KEY, fingerprint);
+                            if (storage('localStorage')) localStorage.setItem(SHARED_KEY, '1');
+                        }).catch(() => {});
+                    }
+
+                    ZenConsent.whenGranted('marketing', () => {
+                        fetch(API + '/config', { credentials: 'same-origin' })
+                            .then((r) => (r.ok ? r.json() : null))
+                            .then((config) => {
+                                if (!config) return;
+                                if (config.pixel_id) loadPixel(config.pixel_id);
+                                // Give the pixel time to set _fbp before sharing it.
+                                if (config.share_identifiers) setTimeout(shareIdentifiers, config.pixel_id ? 1500 : 0);
+                            })
+                            .catch(() => {});
+                    });
+                })();

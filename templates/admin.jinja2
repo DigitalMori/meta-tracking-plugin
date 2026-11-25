@@ -1,0 +1,151 @@
+{# Meta Tracking: Conversions API outbox (backoffice page /backoffice/plugins/meta_tracking/events). #}
+<div class="space-y-5" id="metaTrackingAdmin">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <h1 class="text-lg font-semibold text-white flex items-center gap-2"><i class="ti ti-brand-meta"></i> {{ _('Meta events') }}</h1>
+            <p class="text-xs text-slate-400 mt-1">{{ _('Purchases sent to Meta through the Conversions API. Failed deliveries are retried automatically.') }}</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+            <button type="button" id="mtFlush" class="px-3 py-2 text-xs rounded-md border border-white/15 text-slate-200 hover:bg-white/5"><i class="ti ti-send"></i> {{ _('Deliver now') }}</button>
+            <button type="button" id="mtTest" class="px-3 py-2 text-xs rounded-md border border-white/15 text-slate-200 hover:bg-white/5"><i class="ti ti-flask"></i> {{ _('Send test event') }}</button>
+        </div>
+    </div>
+
+    <div id="mtStatus" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+    <p id="mtNotice" class="text-xs text-slate-300 min-h-[1rem]" role="status"></p>
+
+    <div class="flex items-center gap-2 text-xs">
+        <label for="mtFilter" class="text-slate-400">{{ _('Status') }}</label>
+        <select id="mtFilter" class="bg-slate-950 border border-white/10 rounded-md px-2 py-1 text-slate-200">
+            <option value="">{{ _('All') }}</option>
+            <option value="pending">{{ _('Pending') }}</option>
+            <option value="sending">{{ _('Sending') }}</option>
+            <option value="sent">{{ _('Sent') }}</option>
+            <option value="discarded">{{ _('Discarded') }}</option>
+        </select>
+    </div>
+
+    <div class="overflow-x-auto rounded-lg border border-white/10">
+        <table class="w-full text-xs">
+            <thead class="bg-white/5 text-slate-400 text-left">
+                <tr>
+                    <th class="px-3 py-2">{{ _('Event') }}</th>
+                    <th class="px-3 py-2">{{ _('Order') }}</th>
+                    <th class="px-3 py-2">{{ _('Status') }}</th>
+                    <th class="px-3 py-2">{{ _('Attempts') }}</th>
+                    <th class="px-3 py-2">{{ _('Created') }}</th>
+                    <th class="px-3 py-2">{{ _('Last error') }}</th>
+                    <th class="px-3 py-2"></th>
+                </tr>
+            </thead>
+            <tbody id="mtRows" class="divide-y divide-white/5 text-slate-200"></tbody>
+        </table>
+    </div>
+</div>
+<script nonce="{{ script_nonce() }}">
+    (function metaTrackingAdmin() {
+        const API = '/api/v1/plugins/meta_tracking/admin';
+        const T = {
+            pixel: {{ _('Pixel') | tojson }},
+            capi: {{ _('Conversions API') | tojson }},
+            on: {{ _('Configured') | tojson }},
+            off: {{ _('Not configured') | tojson }},
+            pending: {{ _('Pending') | tojson }},
+            sent: {{ _('Sent') | tojson }},
+            discarded: {{ _('Discarded') | tojson }},
+            retry: {{ _('Retry') | tojson }},
+            empty: {{ _('No events yet.') | tojson }},
+            delivered: {{ _('Delivered: {sent} sent, {retried} to retry, {discarded} discarded.') | tojson }},
+            testSent: {{ _('Test event received by Meta: check Events Manager > Test events.') | tojson }},
+            failed: {{ _('Request failed.') | tojson }},
+        };
+        const rows = document.getElementById('mtRows');
+        const statusBox = document.getElementById('mtStatus');
+        const notice = document.getElementById('mtNotice');
+        const filter = document.getElementById('mtFilter');
+
+        function cell(text, extra) {
+            const td = document.createElement('td');
+            td.className = 'px-3 py-2 align-top ' + (extra || '');
+            td.textContent = text == null ? '' : String(text);
+            return td;
+        }
+
+        function tile(label, value) {
+            const box = document.createElement('div');
+            box.className = 'rounded-lg border border-white/10 bg-white/5 p-3';
+            const l = document.createElement('p'); l.className = 'text-[11px] text-slate-400'; l.textContent = label;
+            const v = document.createElement('p'); v.className = 'text-sm font-semibold text-white mt-1'; v.textContent = value;
+            box.append(l, v);
+            return box;
+        }
+
+        async function call(path, method) {
+            const response = await fetch(API + path, { method: method || 'GET', credentials: 'same-origin' });
+            let data = {};
+            try { data = await response.json(); } catch (e) { data = {}; }
+            if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : T.failed);
+            return data;
+        }
+
+        async function load() {
+            const data = await call('/summary' + (filter.value ? '?status=' + encodeURIComponent(filter.value) : ''));
+            statusBox.replaceChildren(
+                tile(T.pixel, data.pixel_ready ? T.on : T.off),
+                tile(T.capi, data.conversions_api_ready ? T.on : T.off),
+                tile(T.pending, (data.counts.pending || 0) + (data.counts.sending || 0)),
+                tile(T.discarded, data.counts.discarded || 0),
+            );
+            rows.replaceChildren();
+            if (!data.events.length) {
+                const tr = document.createElement('tr');
+                tr.append(cell(T.empty, 'text-slate-500'));
+                tr.firstChild.colSpan = 7;
+                rows.append(tr);
+                return;
+            }
+            data.events.forEach((event) => {
+                const tr = document.createElement('tr');
+                tr.append(
+                    cell(event.event_name + ' · ' + event.event_id),
+                    cell(event.order_id),
+                    cell(event.status),
+                    cell(event.attempts),
+                    cell(event.created_at ? new Date(event.created_at).toLocaleString() : ''),
+                    cell(event.last_error, 'text-rose-300 max-w-xs break-words'),
+                );
+                const action = document.createElement('td');
+                action.className = 'px-3 py-2';
+                if (event.status === 'discarded' || event.status === 'pending') {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'px-2 py-1 rounded border border-white/15 hover:bg-white/5';
+                    button.textContent = T.retry;
+                    button.addEventListener('click', () => run(() => call('/events/' + event.id + '/retry', 'POST')));
+                    action.append(button);
+                }
+                tr.append(action);
+                rows.append(tr);
+            });
+        }
+
+        async function run(task, message) {
+            notice.textContent = '';
+            try {
+                const result = await task();
+                if (message) notice.textContent = message(result);
+            } catch (error) {
+                notice.textContent = error.message || T.failed;
+            }
+            load().catch((error) => { notice.textContent = error.message || T.failed; });
+        }
+
+        document.getElementById('mtFlush').addEventListener('click', () => run(
+            () => call('/flush', 'POST'),
+            (r) => T.delivered.replace('{sent}', r.sent).replace('{retried}', r.retried).replace('{discarded}', r.discarded),
+        ));
+        document.getElementById('mtTest').addEventListener('click', () => run(() => call('/test-event', 'POST'), () => T.testSent));
+        filter.addEventListener('change', () => run(() => Promise.resolve()));
+        load().catch((error) => { notice.textContent = error.message || T.failed; });
+    })();
+</script>

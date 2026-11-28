@@ -1,5 +1,6 @@
 """Server events sent through the Conversions API (pure builders, no I/O)."""
 
+import ipaddress
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -60,13 +61,33 @@ def build_purchase_event(
     }
 
 
-def build_test_event(event_time: datetime, event_source_url: str) -> Dict[str, Any]:
-    """A harmless PageView used by the backoffice "send test event" button (needs a test event code)."""
+def _valid_ip(value: Optional[str]) -> Optional[str]:
+    try:
+        return str(ipaddress.ip_address((value or "").strip()))
+    except ValueError:
+        return None
+
+
+def build_test_event(
+    event_time: datetime,
+    event_source_url: str,
+    client_ip: Optional[str] = None,
+    user_agent: Optional[str] = None,
+) -> Dict[str, Any]:
+    """A harmless PageView used by the backoffice "send test event" button (needs a test event code).
+
+    Meta rejects ``website`` events without both ``client_ip_address`` and ``client_user_agent``
+    (HTTP 400, code 100), so the test carries those of the admin pressing the button.
+    """
+    user_data: Dict[str, Any] = {"client_user_agent": (user_agent or "").strip()[:512] or "ZenShop test event"}
+    ip = _valid_ip(client_ip)
+    if ip:
+        user_data["client_ip_address"] = ip
     return {
         "event_name": "PageView",
         "event_time": int(event_time.timestamp()),
         "event_id": f"test-{int(event_time.timestamp())}",
         "action_source": "website",
         "event_source_url": event_source_url,
-        "user_data": {"client_user_agent": "ZenShop test event"},
+        "user_data": user_data,
     }

@@ -155,6 +155,7 @@ def admin_flush() -> Dict[str, Any]:
 
 @router.post("/admin/test-event", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
 def admin_test_event(
+    request: Request,
     config: MetaTrackingConfig = Depends(get_tracking_config),
     client: ConversionsApiClient = Depends(get_capi_client),
 ) -> Dict[str, Any]:
@@ -165,7 +166,13 @@ def admin_test_event(
             detail="Set the pixel id, the access token and a test event code first.",
         )
     try:
-        result = client.send([build_test_event(utc_now(), f"{public_base_url()}/")], test_event_code=config.test_event_code)
+        event = build_test_event(
+            utc_now(),
+            f"{public_base_url()}/",
+            client_ip=get_client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+        )
+        result = client.send([event], test_event_code=config.test_event_code)
     except ConversionsApiError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Meta refused the test event: {exc}") from exc
     return {"events_received": result.events_received}

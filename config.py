@@ -41,6 +41,11 @@ def clean_pixel_id(value: Any) -> str:
     return text if text.isdigit() and 5 <= len(text) <= 20 else ""
 
 
+def clean_test_event_code(value: Any) -> str:
+    """Events Manager's copy button gives "test_event_code: TEST123": keep only the code."""
+    return str(value or "").split(":")[-1].strip()[:64]
+
+
 @dataclass(frozen=True)
 class MetaTrackingConfig:
     pixel_id: str = ""
@@ -65,7 +70,7 @@ class MetaTrackingConfig:
             pixel_id=clean_pixel_id(extra.get(PIXEL_ID_KEY)),
             access_token=(decrypt_field(extra.get(ACCESS_TOKEN_KEY) or "") or "").strip(),
             graph_version=_clean_version(extra.get(GRAPH_VERSION_KEY)),
-            test_event_code=str(extra.get(TEST_EVENT_CODE_KEY) or "").strip()[:64],
+            test_event_code=clean_test_event_code(extra.get(TEST_EVENT_CODE_KEY)),
             browser_events=_as_bool(extra.get(BROWSER_EVENTS_KEY), default=True),
             server_events=_as_bool(extra.get(SERVER_EVENTS_KEY), default=True),
         )

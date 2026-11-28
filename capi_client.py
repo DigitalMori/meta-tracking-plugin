@@ -13,6 +13,12 @@ TIMEOUT_SECONDS = 15.0
 _TRANSIENT_GRAPH_CODES = {1, 2, 4, 17, 32, 341, 613}
 
 
+def _error_message(error: Dict[str, Any]) -> str:
+    """Meta's message plus its user-facing detail ("Invalid parameter" alone does not say which one)."""
+    parts = [str(error.get(key) or "").strip() for key in ("message", "error_user_title", "error_user_msg")]
+    return " - ".join(p for p in dict.fromkeys(parts) if p)[:400]
+
+
 class ConversionsApiError(Exception):
     def __init__(self, message: str, retryable: bool):
         super().__init__(message)
@@ -53,7 +59,7 @@ class ConversionsApiClient:
         if response.status_code >= 400 or (isinstance(payload, dict) and "error" in payload):
             error = payload.get("error", {}) if isinstance(payload, dict) else {}
             code = error.get("code") if isinstance(error, dict) else None
-            message = str(error.get("message") or "")[:200] if isinstance(error, dict) else ""
+            message = _error_message(error) if isinstance(error, dict) else ""
             retryable = response.status_code >= 500 or response.status_code == 429 or code in _TRANSIENT_GRAPH_CODES
             # Never echo the request (it carries the access token): status, code and Meta's message only.
             raise ConversionsApiError(f"HTTP {response.status_code}, code {code}: {message}", retryable=retryable)

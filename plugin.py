@@ -31,7 +31,7 @@ class MetaTrackingPlugin(BasePlugin):
 
     id = "meta_tracking"
     name = "Meta Pixel & Conversions API"
-    version = "1.0.0"
+    version = "1.0.1"
     description = "Measures Facebook and Instagram ads: Meta Pixel with consent, purchases sent server-side."
     author = "ZenShop Team"
 

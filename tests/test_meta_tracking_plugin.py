@@ -455,3 +455,14 @@ def test_backoffice_page_renders(configured):
     page = TestClient(app).get("/backoffice/plugins/meta_tracking/events", headers=ADMIN_HEADERS)
     assert page.status_code == 200
     assert "metaTrackingAdmin" in page.text
+
+
+def test_visitor_endpoints_are_rate_limited(configured, monkeypatch):
+    from app.plugins.meta_tracking import router as tracking_router
+
+    monkeypatch.setattr(tracking_router.visitor_limiter, "requests_limit", 2)
+    monkeypatch.setattr(tracking_router.visitor_limiter, "name", "meta_tracking_visitor_test")
+    http = TestClient(app)
+    codes = [http.post(f"{API}/visitor", json={}).status_code for _ in range(3)]
+    assert codes[:2] == [200, 200] and codes[2] == 429
+    assert http.delete(f"{API}/visitor").status_code == 429       # same budget for the other verb

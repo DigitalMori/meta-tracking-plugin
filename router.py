@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.permissions import require_permission
-from app.core.rate_limit import get_client_ip
+from app.core.rate_limit import InMemoryRateLimiter, get_client_ip
 from app.core.utils import utc_now
 from app.db.session import get_db
 from app.repositories.settings import SettingsRepository
@@ -25,6 +25,9 @@ from app.plugins.meta_tracking.repository import EventOutboxRepository, VisitorR
 MANAGE_PERMISSION = "meta_tracking:manage"
 _FBP = re.compile(r"^fb\.[0-9]\.[0-9]{10,13}\.[0-9]{1,30}$")
 _FBC = re.compile(r"^fb\.[0-9]\.[0-9]{10,13}\.[A-Za-z0-9_-]{1,200}$")
+
+# The storefront script saves the browser ids once per visit: this only stops scripted floods of writes.
+visitor_limiter = InMemoryRateLimiter(requests_limit=60, window_seconds=60, name="meta_tracking_visitor")
 
 router = APIRouter(prefix="/meta_tracking", tags=["Plugin: Meta Tracking"])
 
@@ -58,7 +61,7 @@ def _valid(value: Optional[str], pattern: "re.Pattern[str]") -> Optional[str]:
     return value if value and pattern.fullmatch(value) else None
 
 
-@router.post("/visitor")
+@router.post("/visitor", dependencies=[Depends(visitor_limiter)])
 def save_visitor(
     payload: VisitorIdentifiers,
     request: Request,
@@ -80,7 +83,7 @@ def save_visitor(
     return {"stored": True}
 
 
-@router.delete("/visitor")
+@router.delete("/visitor", dependencies=[Depends(visitor_limiter)])
 def forget_visitor(
     user: Optional[UserInternal] = Depends(get_optional_storefront_user),
     db: Session = Depends(get_db),
